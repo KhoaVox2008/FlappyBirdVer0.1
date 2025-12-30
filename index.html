@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<title>Flappy Bird - KhoaVox</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+
+<style>
+html, body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #8b5a2b;
+  font-family: Arial, sans-serif;
+}
+
+canvas {
+  display: block;
+  margin: auto;
+  background: #70c5ce;
+}
+
+button {
+  padding: 8px 14px;
+  margin: 4px;
+  font-size: 14px;
+}
+
+#menu, #gameover {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.6);
+  color: white;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+#jumpBtn {
+  position: fixed;
+  bottom: 70px;
+  right: 20px;
+  padding: 18px;
+  font-size: 18px;
+  display: none;
+}
+
+#pauseBtn {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+}
+
+#resetBestBtn {
+  position: fixed;
+  top: 45px;
+  right: 10px;
+}
+
+#best {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  font-weight: bold;
+  color: white;
+}
+
+#newRecord {
+  position: fixed;
+  top: 40%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 32px;
+  font-weight: bold;
+  color: gold;
+  text-shadow: 2px 2px 6px black;
+  display: none;
+  animation: pop 0.4s ease;
+}
+
+@keyframes pop {
+  from { transform: translateX(-50%) scale(0.5); opacity: 0 }
+  to { transform: translateX(-50%) scale(1); opacity: 1 }
+}
+
+#credit {
+  position: fixed;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 14px;
+  font-weight: bold;
+  animation: rainbowBlink 2s linear infinite;
+  text-shadow: 0 0 6px rgba(0,0,0,0.7);
+  user-select: none;
+}
+
+@keyframes rainbowBlink {
+  0% { color: red; }
+  16% { color: orange; }
+  32% { color: yellow; }
+  48% { color: lime; }
+  64% { color: cyan; }
+  80% { color: violet; }
+  100% { color: red; }
+}
+</style>
+</head>
+
+<body>
+
+<div id="best">
+  Best: 0<br>
+  <span style="font-size:12px;">Ver: 0.1</span>
+</div>
+
+<div id="newRecord">🎉 NEW RECORD!</div>
+
+<button id="pauseBtn">Pause</button>
+<button id="resetBestBtn">Reset Best</button>
+<button id="jumpBtn">JUMP</button>
+
+<canvas id="game" width="320" height="480"></canvas>
+
+<div id="credit">
+  By: <b>KhoaVox208</b> | Donate: <b>0934866019</b> (ZaloPay)
+</div>
+
+<div id="menu">
+  <h2>Chọn thiết bị</h2>
+  <button onclick="startGame('pc')">PC</button>
+  <button onclick="startGame('mobile')">Mobile</button>
+</div>
+
+<div id="gameover" style="display:none;">
+  <h2>Game Over</h2>
+  <button onclick="restart()">Restart</button>
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+let bird, pipes, score, gameOver, paused;
+let device = "pc";
+let newRecordShown = false;
+
+const gravity = 0.5;
+const jump = -8;
+const pipeWidth = 50;
+const gap = 120;
+
+let bestScore = localStorage.getItem("best") || 0;
+updateBestText();
+
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+function playJumpSound() {
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = "square";
+  o.frequency.setValueAtTime(500, audioCtx.currentTime);
+  o.frequency.exponentialRampToValueAtTime(900, audioCtx.currentTime + 0.08);
+  g.gain.setValueAtTime(0.25, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+  o.connect(g);
+  g.connect(audioCtx.destination);
+  o.start();
+  o.stop(audioCtx.currentTime + 0.1);
+}
+
+function playDieSound() {
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = "triangle";
+  o.frequency.setValueAtTime(800, audioCtx.currentTime);
+  o.frequency.exponentialRampToValueAtTime(150, audioCtx.currentTime + 0.5);
+  g.gain.setValueAtTime(0.3, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+  o.connect(g);
+  g.connect(audioCtx.destination);
+  o.start();
+  o.stop(audioCtx.currentTime + 0.5);
+}
+
+function updateBestText() {
+  document.getElementById("best").innerHTML =
+    `Best: ${bestScore}<br><span style="font-size:12px;">Ver: 0.1</span>`;
+}
+
+function showNewRecord() {
+  const nr = document.getElementById("newRecord");
+  nr.style.display = "block";
+  setTimeout(() => nr.style.display = "none", 1500);
+}
+
+function init() {
+  bird = { x: 50, y: 150, r: 12, v: 0 };
+  pipes = [];
+  score = 0;
+  gameOver = false;
+  paused = false;
+  newRecordShown = false;
+}
+
+function startGame(type) {
+  device = type;
+  document.getElementById("menu").style.display = "none";
+  document.getElementById("jumpBtn").style.display =
+    device === "mobile" ? "block" : "none";
+  init();
+  update();
+}
+
+function restart() {
+  document.getElementById("gameover").style.display = "none";
+  init();
+  update();
+}
+
+function createPipe() {
+  let top = Math.random() * 200 + 20;
+  pipes.push({ x: canvas.width, top, bottom: top + gap });
+}
+
+function draw() {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.beginPath();
+  ctx.arc(bird.x, bird.y, bird.r, 0, Math.PI*2);
+  ctx.fillStyle = "yellow";
+  ctx.fill();
+  ctx.fillStyle = "green";
+  pipes.forEach(p => {
+    ctx.fillRect(p.x,0,pipeWidth,p.top);
+    ctx.fillRect(p.x,p.bottom,pipeWidth,canvas.height);
+  });
+  ctx.fillStyle = "black";
+  ctx.fillText("Score: " + score, 140, 20);
+}
+
+function update() {
+  if (gameOver || paused) return;
+
+  bird.v += gravity;
+  bird.y += bird.v;
+
+  if (pipes.length === 0 || pipes[pipes.length-1].x < 180) createPipe();
+
+  pipes.forEach(p => {
+    p.x -= 2;
+    if (p.x + pipeWidth === bird.x) {
+      score++;
+      if (score > bestScore && !newRecordShown) {
+        newRecordShown = true;
+        showNewRecord();
+      }
+    }
+  });
+
+  pipes = pipes.filter(p => p.x + pipeWidth > 0);
+
+  if (bird.y > canvas.height || bird.y < 0) endGame();
+
+  pipes.forEach(p => {
+    if (
+      bird.x + bird.r > p.x &&
+      bird.x - bird.r < p.x + pipeWidth &&
+      (bird.y - bird.r < p.top || bird.y + bird.r > p.bottom)
+    ) endGame();
+  });
+
+  draw();
+  requestAnimationFrame(update);
+}
+
+function endGame() {
+  if (gameOver) return;
+  gameOver = true;
+  playDieSound();
+  document.getElementById("gameover").style.display = "flex";
+  if (score > bestScore) {
+    bestScore = score;
+    localStorage.setItem("best", bestScore);
+    updateBestText();
+  }
+}
+
+function jumpBird() {
+  bird.v = jump;
+  playJumpSound();
+}
+
+document.addEventListener("keydown", e => {
+  if (e.code === "Space" && device === "pc") jumpBird();
+});
+
+document.addEventListener("click", () => {
+  if (device === "pc") jumpBird();
+});
+
+document.getElementById("jumpBtn").onclick = jumpBird;
+
+document.getElementById("pauseBtn").onclick = () => {
+  paused = !paused;
+  if (!paused) update();
+};
+
+document.getElementById("resetBestBtn").onclick = () => {
+  if (confirm("Reset Best Score?")) {
+    bestScore = 0;
+    localStorage.setItem("best", 0);
+    updateBestText();
+  }
+};
+</script>
+
+</body>
+</html>
